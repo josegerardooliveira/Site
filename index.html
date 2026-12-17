@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Controle de Bolão — Mega-Sena</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">M</div>
+        <div>
+          <h1>Controle de Bolão — Mega-Sena</h1>
+          <p>Gerencie cotas, pagamentos, jogos e conferência em um só lugar</p>
+        </div>
+      </div>
+      <div class="header-actions no-print">
+        <button type="button" class="btn-header" id="btnExport">Exportar JSON</button>
+        <button type="button" class="btn-header" id="btnImportTrigger">Importar JSON</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden />
+        <button type="button" class="btn-header" id="btnPrint">Imprimir / PDF</button>
+        <button type="button" class="btn-header" id="btnClearAll">Limpar tudo</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="storageWarning" class="storage-warning" role="alert">
+      O armazenamento local (localStorage) não está disponível neste navegador. Os dados funcionarão apenas enquanto a página estiver aberta.
+    </div>
+
+    <!-- RESUMO DO BOLÃO -->
+    <section aria-label="Resumo do bolão" class="summary-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Participantes</div>
+        <div class="kpi-value" id="kpiParticipants">0</div>
+        <div class="kpi-sub" id="kpiPaidCount">0 pago(s)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Cotas vendidas</div>
+        <div class="kpi-value" id="kpiQuotas">0</div>
+        <div class="kpi-sub" id="kpiQuotaValueSub">Cota: R$ 10,00</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total arrecadado</div>
+        <div class="kpi-value" id="kpiTotalValue">R$ 0,00</div>
+        <div class="kpi-sub">Todas as cotas</div>
+      </div>
+      <div class="kpi-card kpi-received">
+        <div class="kpi-label">Valor já recebido</div>
+        <div class="kpi-value" id="kpiReceivedValue">R$ 0,00</div>
+        <div class="kpi-sub">Somente pagos</div>
+      </div>
+      <div class="kpi-card kpi-pending">
+        <div class="kpi-label">Valor pendente</div>
+        <div class="kpi-value" id="kpiPendingValue">R$ 0,00</div>
+        <div class="kpi-sub">Aguardando pagamento</div>
+      </div>
+    </section>
+
+    <!-- 1. CONFIGURAÇÃO DO BOLÃO -->
+    <section class="card" aria-labelledby="headingConfig">
+      <div class="card-header">
+        <h2 id="headingConfig">1. Configuração do Bolão</h2>
+      </div>
+      <div class="form-grid">
+        <div class="field">
+          <label for="quotaValueInput">Valor unitário da cota (R$)</label>
+          <input
+            type="number"
+            id="quotaValueInput"
+            min="0.01"
+            step="0.01"
+            inputmode="decimal"
+            value="10.00"
+          />
+        </div>
+        <div class="field">
+          <span class="label-text">Valor exibido</span>
+          <div class="preview-box" id="quotaValueDisplay">R$ 10,00</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. PARTICIPANTES -->
+    <section class="card" aria-labelledby="headingParticipants">
+      <div class="card-header">
+        <h2 id="headingParticipants">2. Participantes</h2>
+      </div>
+
+      <form id="participantForm" novalidate class="no-print" style="margin-bottom: 18px;">
+        <div class="form-grid">
+          <div class="field">
+            <label for="participantName">Nome do participante *</label>
+            <input
+              type="text"
+              id="participantName"
+              placeholder="Ex.: Maria Silva"
+              autocomplete="name"
+              required
+            />
+          </div>
+          <div class="field">
+            <label for="participantQuotas">Quantidade de cotas *</label>
+            <input
+              type="number"
+              id="participantQuotas"
+              min="1"
+              step="1"
+              value="1"
+              inputmode="numeric"
+              required
+            />
+          </div>
+          <div class="field">
+            <span class="label-text">Valor a pagar (automático)</span>
+            <div class="preview-box" id="participantAmountPreview">R$ 10,00</div>
+          </div>
+          <div class="field">
+            <button type="submit" class="btn-primary btn-full-h">
+              Adicionar participante
+            </button>
+          </div>
+        </div>
+        <div id="participantMsg" class="form-message" role="alert"></div>
+      </form>
+
+      <div class="toolbar no-print">
+        <input
+          type="text"
+          id="searchParticipant"
+          class="search-input"
+          placeholder="Buscar participante por nome..."
+          aria-label="Buscar participante por nome"
+        />
+        <span id="participantCountLabel" class="muted-label"></span>
+      </div>
+
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Nº</th>
+              <th>Nome</th>
+              <th class="text-center">Cotas</th>
+              <th class="text-right">Valor</th>
+              <th class="text-center">Status</th>
+              <th class="text-right no-print">Ações</th>
+            </tr>
+          </thead>
+          <tbody id="participantsTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 3. JOGOS E DEZENAS -->
+    <section class="card" aria-labelledby="headingGames">
+      <div class="card-header">
+        <h2 id="headingGames">3. Jogos e Dezenas Escolhidas</h2>
+      </div>
+
+      <div class="volante-section no-print">
+        <div class="volante-controls">
+          <div class="field" style="max-width: 170px;">
+            <label for="surpresinhaQty">Qtd. dezenas (Surpresinha)</label>
+            <input type="number" id="surpresinhaQty" min="6" max="20" step="1" value="6" />
+          </div>
+          <button type="button" class="btn-secondary" id="btnSurpresinha">Surpresinha</button>
+          <button type="button" class="btn-secondary" id="btnClearSelection">Limpar seleção</button>
+          <div class="field" style="max-width: 190px;">
+            <label for="gameCostInput">Valor da aposta (R$, opcional)</label>
+            <input type="number" id="gameCostInput" min="0" step="0.01" placeholder="Ex.: 5.00" inputmode="decimal" />
+          </div>
+        </div>
+
+        <div class="selection-info">
+          <span id="selectedCountText">Dezenas selecionadas: 0 (mín. 6, máx. 20)</span>
+          <span id="selectedPreviewText"></span>
+        </div>
+
+        <div class="volante-grid" id="volanteGrid" role="group" aria-label="Volante digital de 1 a 60"></div>
+
+        <div class="volante-actions">
+          <button type="button" class="btn-primary" id="btnAddGame">Adicionar jogo</button>
+        </div>
+
+        <div id="gameMsg" class="form-message" role="alert"></div>
+      </div>
+
+      <div id="gamesList" class="games-list"></div>
+      <div id="gamesFooter" class="games-footer" style="display: none;">
+        <span id="gamesTotalCount">Total de jogos: 0</span>
+        <span id="gamesTotalCost">Total apostado: R$ 0,00</span>
+      </div>
+    </section>
+
+    <!-- 4. CONFERÊNCIA DO RESULTADO -->
+    <section class="card" aria-labelledby="headingResult">
+      <div class="card-header">
+        <h2 id="headingResult">4. Conferência do Resultado</h2>
+      </div>
+      <p class="section-desc">
+        Digite as 6 dezenas sorteadas (1 a 60) para destacar automaticamente os acertos nos jogos acima.
+      </p>
+      <div class="result-inputs" id="resultInputs" aria-label="Dezenas sorteadas">
+        <input type="number" min="1" max="60" placeholder="1ª" aria-label="1ª dezena sorteada" data-idx="0" />
+        <input type="number" min="1" max="60" placeholder="2ª" aria-label="2ª dezena sorteada" data-idx="1" />
+        <input type="number" min="1" max="60" placeholder="3ª" aria-label="3ª dezena sorteada" data-idx="2" />
+        <input type="number" min="1" max="60" placeholder="4ª" aria-label="4ª dezena sorteada" data-idx="3" />
+        <input type="number" min="1" max="60" placeholder="5ª" aria-label="5ª dezena sorteada" data-idx="4" />
+        <input type="number" min="1" max="60" placeholder="6ª" aria-label="6ª dezena sorteada" data-idx="5" />
+      </div>
+      <div class="no-print" style="display: flex; gap: 8px; flex-wrap: wrap;">
+        <button type="button" class="btn-secondary btn-sm" id="btnClearResult">Limpar resultado</button>
+      </div>
+      <div id="resultMsg" class="form-message" role="alert"></div>
+    </section>
+  </main>
+
+  <!-- MODAL DE CONFIRMAÇÃO -->
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal">
+      <h3 id="confirmModalTitle">Confirmar ação</h3>
+      <p id="confirmModalText"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="confirmCancelBtn">Cancelar</button>
+        <button type="button" class="btn-danger" id="confirmOkBtn">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE EDIÇÃO DE PARTICIPANTE -->
+  <div class="modal-backdrop" id="editModal" role="dialog" aria-modal="true" aria-labelledby="editModalTitle">
+    <div class="modal">
+      <h3 id="editModalTitle">Editar participante</h3>
+      <form id="editParticipantForm" novalidate>
+        <div class="field" style="margin-bottom: 12px;">
+          <label for="editName">Nome *</label>
+          <input type="text" id="editName" required />
+        </div>
+        <div class="field" style="margin-bottom: 12px;">
+          <label for="editQuotas">Quantidade de cotas *</label>
+          <input type="number" id="editQuotas" min="1" step="1" required />
+        </div>
+        <div id="editMsg" class="form-message" role="alert"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="editCancelBtn">Cancelar</button>
+          <button type="submit" class="btn-primary">Salvar alterações</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
