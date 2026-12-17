@@ -2,6 +2,34 @@
   "use strict";
 
   /* ============================================================
+     CONFIGURAÇÃO DO FIREBASE REALTIME DATABASE
+     Substitua pelos dados do seu projeto no Console do Firebase.
+  ============================================================ */
+  const firebaseConfig = {
+    apiKey: "AIzaSyD-LW85lvoO1nnav2KIre7rHJAr4dt6pys",
+    authDomain: "bolaomegasena-fa7f7.firebaseapp.com",
+    databaseURL: "https://bolaomegasena-fa7f7-default-rtdb.firebaseio.com",
+    projectId: "bolaomegasena-fa7f7",
+    storageBucket: "bolaomegasena-fa7f7.firebasestorage.app",
+    messagingSenderId: "927397469252",
+    appId: "1:927397469252:web:29caac3f2648cce9937011"
+  };
+
+  const BOLAO_ID = "bolao_principal";
+
+  let dbRef = null;
+  let isApplyingRemoteState = false;
+
+  try {
+    if (typeof firebase !== "undefined" && firebaseConfig.apiKey !== "SUA_API_KEY") {
+      firebase.initializeApp(firebaseConfig);
+      dbRef = firebase.database().ref(`boloes/${BOLAO_ID}`);
+    }
+  } catch (err) {
+    console.warn("Firebase não inicializado:", err);
+  }
+
+  /* ============================================================
      ESTADO DA APLICAÇÃO & PERSISTÊNCIA
   ============================================================ */
   const STORAGE_KEY = "bolao_mega_sena_v1";
@@ -18,17 +46,77 @@
   let editingParticipantId = null;
   let pendingConfirmCallback = null;
 
+  function normalizeState(rawObj) {
+    if (!rawObj || typeof rawObj !== "object") {
+      return structuredClone(defaultState);
+    }
+
+    const quotaNum = Number(rawObj.quotaValue);
+    const participants = Array.isArray(rawObj.participants)
+      ? rawObj.participants
+          .filter((p) => p && typeof p === "object")
+          .map((p) => ({
+            id: String(p.id || uid()),
+            name: String(p.name || "").trim(),
+            quotas: Math.max(1, parseInt(p.quotas, 10) || 1),
+            paid: Boolean(p.paid)
+          }))
+          .filter((p) => p.name.length > 0)
+      : [];
+
+    const games = Array.isArray(rawObj.games)
+      ? rawObj.games
+          .filter((g) => g && typeof g === "object" && Array.isArray(g.numbers))
+          .map((g) => {
+            const cleanNums = Array.from(
+              new Set(
+                g.numbers
+                  .map((n) => parseInt(n, 10))
+                  .filter((n) => Number.isInteger(n) && n >= 1 && n <= 60)
+              )
+            ).sort((a, b) => a - b);
+
+            const rawCost = Number(g.cost);
+            return {
+              id: String(g.id || uid()),
+              numbers: cleanNums,
+              cost: Number.isFinite(rawCost) && rawCost > 0 ? Math.round(rawCost * 100) / 100 : 0
+            };
+          })
+          .filter((g) => g.numbers.length >= 6 && g.numbers.length <= 20)
+      : [];
+
+    const result = Array.isArray(rawObj.result)
+      ? Array.from(
+          new Set(
+            rawObj.result
+              .map((n) => parseInt(n, 10))
+              .filter((n) => Number.isInteger(n) && n >= 1 && n <= 60)
+          )
+        ).slice(0, 6)
+      : [];
+
+    return {
+      quotaValue: Number.isFinite(quotaNum) && quotaNum > 0 ? Math.round(quotaNum * 100) / 100 : 10.0,
+      participants,
+      games,
+      result
+    };
+  }
+
+  function writeLocalStorage(data) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (err) {
+      document.getElementById("storageWarning").style.display = "block";
+    }
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return structuredClone(defaultState);
-      const parsed = JSON.parse(raw);
-      return {
-        quotaValue: Number(parsed.quotaValue) > 0 ? Number(parsed.quotaValue) : 10.0,
-        participants: Array.isArray(parsed.participants) ? parsed.participants : [],
-        games: Array.isArray(parsed.games) ? parsed.games : [],
-        result: Array.isArray(parsed.result) ? parsed.result : []
-      };
+      return normalizeState(JSON.parse(raw));
     } catch (err) {
       document.getElementById("storageWarning").style.display = "block";
       return structuredClone(defaultState);
@@ -36,11 +124,63 @@
   }
 
   function saveState() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (err) {
-      document.getElementById("storageWarning").style.display = "block";
+    writeLocalStorage(state);
+
+    if (dbRef && !isApplyingRemoteState) {
+      dbRef.set(state).catch((err) => {
+        console.error("Erro ao salvar no Firebase Realtime Database:", err);
+        showToast("Erro ao sincronizar com o Firebase.");
+      });
     }
+  }
+
+  function syncInputsFromState() {
+    quotaValueInput.value = state.quotaValue.toFixed(2);
+    quotaValueDisplay.textContent = formatBRL(state.quotaValue);
+    updateAmountPreview();
+    syncResultInputs();
+  }
+
+  function renderAll() {
+    renderSummary();
+    renderParticipants();
+    renderGames();
+  }
+
+  function applyRemoteState(remoteData) {
+    if (!remoteData || typeof remoteData !== "object") return;
+    isApplyingRemoteState = true;
+    state = normalizeState(remoteData);
+    writeLocalStorage(state);
+    syncInputsFromState();
+    renderAll();
+    isApplyingRemoteState = false;
+  }
+
+  function startRealtimeSync() {
+    if (!dbRef) return;
+
+    dbRef.on(
+      "value",
+      (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+          applyRemoteState(data);
+        } else if (
+          state.participants.length > 0 ||
+          state.games.length > 0 ||
+          state.result.length > 0
+        ) {
+          dbRef.set(state).catch((err) => {
+            console.error("Erro ao enviar estado inicial ao Firebase:", err);
+          });
+        }
+      },
+      (err) => {
+        console.error("Erro na escuta em tempo real do Firebase:", err);
+        showToast("Falha na conexão em tempo real com o Firebase.");
+      }
+    );
   }
 
   /* ============================================================
@@ -188,9 +328,6 @@
     const validQ = Number.isInteger(q) && q > 0 ? q : 0;
     participantAmountPreview.textContent = formatBRL(validQ * state.quotaValue);
   }
-
-  quotaValueInput.value = state.quotaValue.toFixed(2);
-  quotaValueDisplay.textContent = formatBRL(state.quotaValue);
 
   quotaValueInput.addEventListener("input", () => {
     const val = parseFloat(quotaValueInput.value);
@@ -634,20 +771,10 @@
       try {
         const parsed = JSON.parse(String(reader.result));
         if (!parsed || typeof parsed !== "object") throw new Error("Formato inválido");
-        state = {
-          quotaValue: Number(parsed.quotaValue) > 0 ? Number(parsed.quotaValue) : 10.0,
-          participants: Array.isArray(parsed.participants) ? parsed.participants : [],
-          games: Array.isArray(parsed.games) ? parsed.games : [],
-          result: Array.isArray(parsed.result) ? parsed.result : []
-        };
+        state = normalizeState(parsed);
         saveState();
-        quotaValueInput.value = state.quotaValue.toFixed(2);
-        quotaValueDisplay.textContent = formatBRL(state.quotaValue);
-        updateAmountPreview();
-        syncResultInputs();
-        renderSummary();
-        renderParticipants();
-        renderGames();
+        syncInputsFromState();
+        renderAll();
         showToast("Dados importados com sucesso!");
       } catch (err) {
         showToast("Erro ao importar: arquivo JSON inválido.");
@@ -670,14 +797,9 @@
         state = structuredClone(defaultState);
         selectedNumbers.clear();
         saveState();
-        quotaValueInput.value = state.quotaValue.toFixed(2);
-        quotaValueDisplay.textContent = formatBRL(state.quotaValue);
-        updateAmountPreview();
+        syncInputsFromState();
         syncVolanteUI();
-        syncResultInputs();
-        renderSummary();
-        renderParticipants();
-        renderGames();
+        renderAll();
         showToast("Todos os dados foram apagados.");
       }
     );
@@ -688,9 +810,7 @@
   ============================================================ */
   buildVolante();
   syncVolanteUI();
-  syncResultInputs();
-  updateAmountPreview();
-  renderSummary();
-  renderParticipants();
-  renderGames();
+  syncInputsFromState();
+  renderAll();
+  startRealtimeSync();
 })();
